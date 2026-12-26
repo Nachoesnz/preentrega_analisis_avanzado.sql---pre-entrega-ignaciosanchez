@@ -1,0 +1,59 @@
+-- CREATE DATABASE retail_project; (ejecutar desde 'postgres' y luego conectar a retail_project)
+
+-- CTE 1: Normaliza el período mensual con DATE_TRUNC, une ventas, productos y categorías
+-- y calcula el ingreso total por mes y categoría.
+WITH ventas_mensuales AS (
+    SELECT
+        DATE_TRUNC('month', v.fecha_venta)::DATE AS mes,
+        cat.id AS categoria_id,
+        cat.nombre AS categoria,
+        COALESCE(SUM(v.cantidad * p.precio), 0) AS venta_total
+    FROM ventas v
+    INNER JOIN productos p
+        ON v.producto_id = p.id
+    INNER JOIN categorias cat
+        ON p.categoria_id = cat.id
+    GROUP BY
+        DATE_TRUNC('month', v.fecha_venta)::DATE,
+        cat.id,
+        cat.nombre
+),
+-- CTE 2: Calcula el ranking mensual por categoría y el acumulado progresivo (running total)
+-- ordenando por mes para evitar que el acumulado colapse al total general.
+metricas_ventana AS (
+    SELECT
+        vm.mes,
+        vm.categoria_id,
+        vm.categoria,
+        vm.venta_total,
+        RANK() OVER (
+            PARTITION BY vm.mes
+            ORDER BY vm.venta_total DESC, vm.categoria ASC
+        ) AS ranking_mes,
+        SUM(vm.venta_total) OVER (
+            PARTITION BY vm.categoria_id
+            ORDER BY vm.mes ASC
+            ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+        ) AS acumulado_categoria,
+        AVG(vm.venta_total) OVER (
+            PARTITION BY vm.categoria_id
+        ) AS promedio_historico_categoria
+    FROM ventas_mensuales vm
+)
+-- Reporte final: compara la venta del mes contra el promedio histórico de la categoría
+-- usando las etiquetas literales exigidas por la rúbrica.
+SELECT
+    mv.mes,
+    mv.categoria,
+    mv.venta_total,
+    mv.ranking_mes,
+    mv.acumulado_categoria,
+    CASE
+        WHEN mv.venta_total >= mv.promedio_historico_categoria THEN 'Exitoso'
+        ELSE 'Bajo el promedio'
+    END AS comparativa
+FROM metricas_ventana mv
+ORDER BY
+    mv.mes DESC,
+    mv.ranking_mes ASC,
+    mv.categoria ASC;
